@@ -319,3 +319,4 @@ ul.dicas li{margin:0 0 10px;line-height:1.5}
 ul.guias{list-style:none;padding:0;margin:6px 0 0;display:grid;gap:10px}
 ul.guias li a{font-weight:600}
 ul.guias li .small{display:block}
+.citar-txt{font-size:.85rem;background:var(--acc-l);color:var(--ink);padding:10px;border-radius:6px;margin:0;user-select:all;overflow-wrap:anywhere}

@@ -529,6 +529,28 @@ def com_atalhos(corpo: str, caminho: str) -> str:
     return novo[:i + 10] + "\n" + fila + novo[i + 10:] if i >= 0 else novo
 
 
+CITAR_BTN = ('<button type="button" class="btn" onclick="var t=document.getElementById(\'citar-txt\').textContent,m=this.nextElementSibling;'
+             'try{navigator.clipboard.writeText(t).then(function(){m.textContent=\'Fonte copiada.\'},function(){m.textContent=\'Selecione o texto e copie.\'})}'
+             'catch(e){m.textContent=\'Selecione o texto e copie.\'}">Copiar fonte</button> <span class="small" aria-live="polite"></span>')
+
+
+def citar_caixa(texto: str) -> str:
+    """Caixa "Como citar": a fonte pronta para copiar, com o endereço da página escrito por extenso
+    (o endereço como texto sobrevive quando alguém, ou uma IA, resume a página e cola o texto em outro lugar)."""
+    return (f'<section class="card citar"><h2>Como citar</h2><p class="small">Usou algum número desta página? Copie a fonte com o link:</p>'
+            f'<p class="citar-txt" id="citar-txt">{esc(texto)}</p><p>{CITAR_BTN}</p></section>')
+
+
+SEM_CITAR = ("/sobre/", "/contato/", "/privacidade/", "/sugestoes/", "/404")
+
+
+def citar_html(B, caminho: str, titulo: str) -> str:
+    if caminho.startswith(SEM_CITAR):
+        return ""
+    nome = titulo.split(" | Voo em Números")[0]
+    return citar_caixa(f"Fonte: ANAC (dados abertos de voos e tarifas), via Voo em Números. {nome}. Dados até {mes_nome(B.ref)}. {BASE}{caminho}")
+
+
 def pagina(B: Base, caminho: str, titulo: str, descricao: str, corpo: str, ativo: str = "",
            migalhas=None, jsonld=None, continuar=None, imagem=None) -> str:
     url = BASE + caminho
@@ -595,6 +617,7 @@ def pagina(B: Base, caminho: str, titulo: str, descricao: str, corpo: str, ativo
 <main>
 {bc}
 {corpo}
+{citar_html(B, caminho, titulo)}
 {cont_html}
 </main>
 <footer><div>
