@@ -1283,6 +1283,12 @@ def voo_a_voo(B, c: str, n: str, o: str, d: str, cod: str):
     return html, faq
 
 
+def voo_variante(slug: str) -> str:
+    """Variante do teste A/B de título das páginas de voo: fixa por página (mesmo slug, mesma variante)."""
+    import zlib
+    return "B" if zlib.crc32(slug.encode()) % 2 else "A"
+
+
 def pg_voo(B: Base, k, trecho: str, voo_pag) -> str:
     c, n = k
     cod, cia = B.cod_voo(c, n), B.cia_nome(c)
@@ -1359,7 +1365,14 @@ def pg_voo(B: Base, k, trecho: str, voo_pag) -> str:
     # Título: o código COM espaço ("G3 1388"), como as pessoas buscam, e as cidades. Em 25/11/2026 o título virou
     # "Voo G31388 GOL: acompanhe o voo..." e as impressões no Google caíram de ~20 mil para ~1,4 mil por dia.
     # Não mudar sem teste A/B (metade das páginas) medido no Search Console.
-    return pagina(B, f"/voos/{B.voo_slug(c, n)}/", f"Voo {cod} {cia} ({trecho}): horário e atrasos, {pc(a.p_pont)} no horário",
+    # Teste A/B de título (começou em 04/12/2026): metade das páginas de voo, sorteada pelo endereço, usa a variante B.
+    # B responde a pergunta que o quadro de status do Google não responde ("esse voo atrasa?"), com os códigos dos aeroportos.
+    # Medir no Search Console (Páginas, 28 dias, CTR e impressões) separando por voo_variante(); manter a que ganhar.
+    if voo_variante(B.voo_slug(c, n)) == "B":
+        titulo_voo = f"Voo {cod} {cia} atrasa? {pc(a.p_pont)} no horário ({B.cod(o)}→{B.cod(d)})"
+    else:
+        titulo_voo = f"Voo {cod} {cia} ({trecho}): horário e atrasos, {pc(a.p_pont)} no horário"
+    return pagina(B, f"/voos/{B.voo_slug(c, n)}/", titulo_voo,
                   (f"Acompanhe o voo {cod.replace(' ', '')} ({cod}) da {cia} ao vivo no mapa e veja o histórico: " if botao_ao_vivo(c, n) else f"O voo {cod} da {cia}: ")
                   + f"chegou no horário em {pc(a.p_pont)} das vezes nos últimos 3 meses ({trecho}{f', saída às {hora0}' if hora0 else ''}), "
                   f"com {pc(a.p_canc)} de cancelamentos.",
