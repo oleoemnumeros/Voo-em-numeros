@@ -84,6 +84,9 @@ MIN_CIA_RANK = 5000      # voos previstos no mês para entrar no ranking de comp
 MIN_PAG_AERO = 60        # partidas previstas em 3 meses para o aeroporto ter página
 MIN_PAG_ROTA = 30        # voos previstos em 3 meses para a rota ter página
 MIN_PAG_VOO = 12         # voos medidos em 3 meses para o voo ter página
+# Voo com menos que isto em 3 meses (abaixo de ~5 por semana) tem página, mas fica fora do Google ("noindex, follow"):
+# dado curto demais para a busca. Em 03/12/2026 o AdSense recusou o site por "conteúdo de baixo valor".
+MIN_GOOGLE_VOO = 60
 
 
 # ---------------------------------------------------------------- utilidades
@@ -1187,21 +1190,13 @@ def calc_atraso_voo(cod: str, a) -> str:
         afi = (f'<p class="pub"><span class="small">Publicidade</span> Teve atraso longo ou cancelamento e a companhia não resolveu? '
                f'<a href="{esc(AFILIADO_INDENIZACAO)}" target="_blank" rel="sponsored noopener">Veja se o seu caso pode ter indenização</a>. '
                'O serviço cobra uma parte do valor só se você receber; também dá para reclamar sem custo na ANAC, no consumidor.gov.br ou no Juizado Especial.</p>')
-    base = '<li>Informação clara sobre o motivo, a nova previsão e as alternativas, por canais digitais e no aeroporto.</li>'
-    comida = '<li><b>Alimentação</b>: crédito, refeição ou solução equivalente.</li>'
-    opcoes = ('<li><b>Você escolhe</b>: outro voo, reembolso integral da passagem ou seguir por outro meio de transporte.</li>'
-              '<li><b>Hospedagem e transporte</b> de ida e volta, se precisar passar a noite (quem mora na cidade pode ficar só com o transporte).</li>')
-    casos = [("Menos de 2 horas", base, ""),
-             ("De 2 a 4 horas", base + comida, ""),
-             ("Mais de 4 horas", base + comida + opcoes, afi),
-             ("Voo cancelado", base + '<li><b>Você escolhe</b>: outro voo, reembolso integral ou outro meio de transporte.</li>'
-              + '<li>Alimentação a partir de 2 horas de espera e hospedagem a partir de 4 horas, se precisar passar a noite.</li>', afi)]
-    det = "".join(f'<details class="calc" name="atr"{" open" if i == 0 else ""}><summary>{t}</summary><ul>{li}</ul>{extra}</details>'
-                  for i, (t, li, extra) in enumerate(casos))
-    return (f'<section class="card" id="atrasou"><h2>Seu voo atrasou? O que a companhia deve oferecer</h2>'
-            f'<p class="small">Toque no tempo de espera no aeroporto:</p>{det}{hist}'
-            '<p class="nota">Regras da ANAC (Resolução 400/2016, atualizada em outubro de 2026). A assistência vale mesmo com mau tempo. '
-            'Se não receber, guarde comprovantes e reclame no balcão, no SAC e na ANAC. <a href="/direitos/">Guia completo dos seus direitos</a>.</p></section>')
+    # Resumo curto: o quadro completo, hora a hora, fica só no guia (/direitos/). Repetir o mesmo texto em milhares
+    # de páginas de voo pesava como conteúdo duplicado.
+    return (f'<section class="card" id="atrasou"><h2>Seu voo atrasou?</h2>'
+            '<p>Pelas regras da ANAC, a companhia deve informar o motivo e a nova previsão; com mais de 2 horas de espera, dar alimentação; '
+            'com mais de 4 horas ou cancelamento, deixar você escolher entre outro voo, reembolso integral ou outro meio de transporte, '
+            'com hospedagem se precisar passar a noite.</p>'
+            f'{hist}{afi}<div class="btns"><a class="btn sec" href="/direitos/">Ver o guia completo dos seus direitos</a></div></section>')
 
 
 
@@ -1346,7 +1341,7 @@ def pg_voo(B: Base, k, trecho: str, voo_pag) -> str:
         pares.insert(1, vv_faq)
     faq, ld = faq_html(pares)
     corpo = f"""<section class="hero"><span class="kicker">Voo · {esc(cia)}</span><h1>Voo {esc(cod)}: {esc(trecho)}</h1>
-{'<p class="lead">Para ver onde o avião está agora, toque em <b>Acompanhe o voo</b> (abre o mapa ao vivo em outra aba). Abaixo, o histórico: n' if botao_ao_vivo(c, n) else '<p class="lead">N'}os últimos 3 meses, o {esc(cod)}{f" (saída prevista às {hora0})" if hora0 else ""} chegou no horário em <strong>{pc(a.p_pont)}</strong> das viagens e foi cancelado em <strong>{pc(a.p_canc)}</strong> dos dias previstos.{rank_txt}</p>
+<p class="lead">Nos últimos 3 meses, o {esc(cod)}{f" (saída prevista às {hora0})" if hora0 else ""} chegou no horário em <strong>{pc(a.p_pont)}</strong> das viagens e foi cancelado em <strong>{pc(a.p_canc)}</strong> dos dias previstos.{rank_txt}</p>
 <div class="btns">{botao_ao_vivo(c, n)}<a class="btn{" sec" if botao_ao_vivo(c, n) else ""}" href="#atrasou">Seu voo atrasou?</a>{B.link_rota(o, d, "Ver a rota " + esc(B.cod(o)) + " → " + esc(B.cod(d))).replace("<a ", '<a class="btn sec" ', 1) if (o, d) in B.pag_rotas else ""}</div></section>
 <div class="tiles">{tile("Chegou no horário", pc(a.p_pont), "até 30 min de atraso")}{tile("Cancelado", pc(a.p_canc), f"{nf(a.canc)} de {nf(a.prev)} previstos")}{tile("Atraso médio quando atrasa", min_txt(a.media_atr), "atrasos acima de 30 min")}{tile("Atrasos acima de 1 hora", pc(a.p_a60), f"{nf(a.b[1] + a.b[2] + a.b[3])} viagens")}</div>
 <section class="card"><div class="card-head"><h2>Trechos deste voo</h2><span class="small">Últimos 3 meses</span></div><div class="tw"><table><thead><tr><th scope="col">Trecho</th><th scope="col">Saída prevista</th><th scope="col">Avião</th><th scope="col" class="r">No horário</th><th scope="col" class="r">Cancelado</th><th scope="col" class="r">Previstos</th></tr></thead><tbody>{"".join(lin_l)}</tbody></table></div></section>
@@ -1373,7 +1368,7 @@ def pg_voo(B: Base, k, trecho: str, voo_pag) -> str:
     else:
         titulo_voo = f"Voo {cod} {cia} ({trecho}): horário e atrasos, {pc(a.p_pont)} no horário"
     return pagina(B, f"/voos/{B.voo_slug(c, n)}/", titulo_voo,
-                  (f"Acompanhe o voo {cod.replace(' ', '')} ({cod}) da {cia} ao vivo no mapa e veja o histórico: " if botao_ao_vivo(c, n) else f"O voo {cod} da {cia}: ")
+                  f"O voo {cod} da {cia}: "
                   + f"chegou no horário em {pc(a.p_pont)} das vezes nos últimos 3 meses ({trecho}{f', saída às {hora0}' if hora0 else ''}), "
                   f"com {pc(a.p_canc)} de cancelamentos.",
                   corpo, "/rotas/", migalhas=[("/companhias/" + B.cia_slug(c) + "/", cia), ("", f"Voo {cod}")], jsonld=[ld],
@@ -1703,6 +1698,14 @@ def pg_sobre(B: Base) -> str:
 <li><strong>Atraso médio dos atrasados</strong>: média do atraso na chegada dos voos que chegaram mais de 30 minutos depois do previsto.</li>
 <li>Os horários são os registrados pela ANAC, no horário local.</li>
 <li>Rankings só incluem quem tem volume suficiente de voos, para evitar conclusões com poucos dados. Os mínimos aparecem em cada tabela.</li></ul>
+<h2>Que voos têm página</h2>
+<p>Todo voo regular com pelo menos {MIN_PAG_VOO} viagens previstas nos últimos 3 meses tem página, com a pontualidade, os cancelamentos, o voo a voo do último mês e a comparação com os outros voos da mesma rota. Só os voos com pelo menos {MIN_GOOGLE_VOO} viagens no período (cerca de cinco por semana ou mais) aparecem nas buscas: com menos dados, um ou dois atrasos mudam muito o percentual. Os voos internacionais têm página, mas ficam fora das buscas porque o registro da ANAC para eles é incompleto.</p>
+<h2>Como ler uma página de voo</h2>
+<ul><li><strong>Chegou no horário</strong>: percentual das viagens dos últimos 3 meses que chegaram até 30 minutos depois do previsto.</li>
+<li><strong>Cancelado</strong>: viagens canceladas sobre as previstas no período, inclusive cancelamentos avisados com antecedência.</li>
+<li><strong>Outros voos da rota</strong>: os voos diretos entre os mesmos aeroportos, do mais ao menos pontual, para comparar antes de comprar a passagem.</li>
+<li><strong>Mês a mês</strong>: a pontualidade em cada um dos últimos 13 meses, para ver se o voo está melhorando ou piorando.</li>
+<li>O botão <strong>Acompanhe o voo</strong> abre um site de rastreamento em outra aba. O Voo em Números mostra o histórico, não a posição do avião em tempo real.</li></ul>
 <h2>Limitações</h2>
 <p>A base não informa o motivo do atraso ou do cancelamento, nem diferencia cancelamentos avisados com antecedência dos feitos em cima da hora. Um cancelamento planejado semanas antes, com o passageiro remanejado, conta igual a um cancelamento no dia. Os números descrevem o passado e não garantem o que vai acontecer com um voo específico.</p>
 <h2>Quem faz</h2>
@@ -5090,6 +5093,8 @@ def main() -> int:
     for o, d in sorted(rota_pag):
         pub(f"/rotas/{B.rota_slug(o, d)}/", pg_rota(B, o, d, rota_pag, voo_pag), "0.6")
     for k in sorted(voo_pag):
+        if sum(x.prev for x in B.voo_legs[k].values()) < MIN_GOOGLE_VOO:
+            fora_do_google.add(f"/voos/{B.voo_slug(*k)}/")
         pub(f"/voos/{B.voo_slug(*k)}/", pg_voo(B, k, voo_pag[k], voo_pag), "0.5")
     if fim:
         pub("/fim-de-ano/", pg_fim(B, fim, aero_pag), "0.9")
@@ -5115,10 +5120,8 @@ def main() -> int:
             a_ = BI.soma(BI.rota, r_, BI.u3)
             if a_.med < 20 or (a_.p_canc or 0) > 0.4:
                 fora_do_google.add(f"/internacionais/rotas/{BI.rota_slug(*r_)}/")
-        for k_ in BI.pag_voos:
-            a_ = soma_acc(BI.voo_legs[k_].values())
-            if a_.med < 24 or (a_.p_canc or 0) > 0.4:
-                fora_do_google.add(f"/internacionais/voos/{BI.voo_slug(*k_)}/")
+        for k_ in BI.pag_voos:  # voo internacional: registro da ANAC incompleto demais para a busca; a página fica para quem navega
+            fora_do_google.add(f"/internacionais/voos/{BI.voo_slug(*k_)}/")
         try:  # internacional é um extra: um erro aqui não pode derrubar o resto do site
             paginas_int = [("/internacionais/", pg_internacionais(BI), "0.9")]
             paginas_int += [(f"/internacionais/rotas/{BI.rota_slug(o_, d_)}/", pg_int_rota(BI, o_, d_), "0.6") for o_, d_ in sorted(BI.pag_rotas)]
