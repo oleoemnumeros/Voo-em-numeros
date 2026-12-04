@@ -2598,6 +2598,76 @@ def monta_cidades(B: Base, todos_aero):
         if so != sd:
             B.pares[(so, sd)].append((o, d))
     B.pag_pares = {k for k, v in B.pares.items() if len(v) >= 2 and k[0] in B.cid and k[1] in B.cid}
+    monta_conexoes(B)
+
+
+MAX_HUBS = 5   # conexões mostradas em cada trajeto sem voo direto
+
+
+def monta_conexoes(B: Base):
+    """Pares de cidades sem voo direto que a ANAC registra nas passagens vendidas (a tarifa é por origem e destino da
+    viagem, com ou sem conexão): ganham página em /trajetos/ com o preço e as conexões possíveis pelos voos diretos."""
+    B.conex = {}
+    T = getattr(B, "tar", None)
+    if not T:
+        return
+    por_par = defaultdict(list)
+    for k in T.rotas:
+        o, d = k.split("-")
+        if not (B.uf(o) and B.uf(d)):
+            continue
+        so, sd = cid_slug(B, o), cid_slug(B, d)
+        if so != sd and so in B.cid and sd in B.cid and not B.pares.get((so, sd)):
+            por_par[(so, sd)].append(k)
+    for par, ks in por_par.items():
+        h, tot = T.hist(ks, ""), T.soma(ks)
+        if not h or sum(h) < MIN_ASS_TOTAL or T.ref not in tot:
+            continue
+        oa, da = B.cid[par[0]]["aeros"], B.cid[par[1]]["aeros"]
+        # voos diretos com poucos voos (sem página de rota) ainda são voos diretos: o texto não pode dizer que não há
+        diretos = sum(B.soma(B.rota, (o, d), B.u3).prev for o in oa for d in da if any((o, d) in B.rota[m] for m in B.u3))
+        B.conex[par] = {"keys": ks, "bilhetes": sum(h), "diretos": diretos, "hubs": hubs_conexao(B, oa, da)}
+    # sem nenhuma conexão pelos voos com página, a página não teria o que mostrar além do preço
+    B.conex = {k: v for k, v in B.conex.items() if v["hubs"]}
+
+
+def hubs_conexao(B: Base, oa, da) -> list:
+    """Aeroportos onde dá para trocar de avião: há voo direto (com página) da origem até ele e dele até o destino.
+    Ordem: os que têm a mesma companhia nos dois trechos primeiro; depois, o trecho com menos voos (o gargalo)."""
+    cias = {}
+
+    def cias_rota(o, d):
+        if (o, d) not in cias:
+            cias[(o, d)] = {k[0] for m in B.u3 for k in B.cia_rota[m] if k[1] == o and k[2] == d}
+        return cias[(o, d)]
+    out = []
+    destinos_o = defaultdict(list)
+    for (o, h) in B.pag_rotas:
+        if o in oa:
+            destinos_o[h].append(o)
+    for h, origens in destinos_o.items():
+        if h in oa or h in da:
+            continue
+        for d in da:
+            if (h, d) not in B.pag_rotas:
+                continue
+            for o in origens:
+                l1, l2 = B.soma(B.rota, (o, h), B.u3), B.soma(B.rota, (h, d), B.u3)
+                comuns = cias_rota(o, h) & cias_rota(h, d)
+                dur = None
+                if l1.med and l2.med and l1.dprev and l2.dprev:
+                    dur = l1.dprev / l1.med + l2.dprev / l2.med
+                out.append({"o": o, "h": h, "d": d, "l1": l1, "l2": l2, "comuns": sorted(comuns), "dur": dur})
+    out.sort(key=lambda x: (not x["comuns"], -min(x["l1"].prev, x["l2"].prev)))
+    vistos, res = set(), []
+    for x in out:
+        if x["h"] in vistos:
+            continue
+        vistos.add(x["h"])
+        res.append(x)
+        if len(res) == MAX_HUBS:
+            break
+    return res
 
 
 def link_cidade(B: Base, s: str, texto=None) -> str:
@@ -2607,7 +2677,7 @@ def link_cidade(B: Base, s: str, texto=None) -> str:
 
 
 def link_trajeto(B: Base, so: str, sd: str, texto: str) -> str:
-    if (so, sd) in B.pag_pares:
+    if (so, sd) in B.pag_pares or (so, sd) in getattr(B, "conex", {}):
         return f'<a href="/trajetos/{so}-para-{sd}/">{esc(texto)}</a>'
     combos = B.pares.get((so, sd), [])
     if len(combos) == 1:
@@ -2864,6 +2934,7 @@ def pg_cidade(B: Base, s: str, aero_pag, rota_pag, voo_pag) -> str:
 {aer_html}
 <section class="card"><div class="card-head"><h2>Companhias que saem de {esc(nome)}</h2><span class="small">Últimos 3 meses</span></div><div class="tw"><table><thead><tr><th scope="col">Companhia</th><th scope="col">Chegaram no horário</th><th scope="col" class="r">Cancelados</th><th scope="col" class="r">Partidas</th></tr></thead><tbody>{lin_c}</tbody></table></div></section>
 {dest_html}
+{conexoes_cidade_html(B, s)}
 {orig_html}
 {sp_html}
 {voos_html}
@@ -3367,6 +3438,98 @@ def pg_trajeto(B: Base, so: str, sd: str, rota_pag) -> str:
                   + f"{cap(base_txt)}: {pc(a.p_pont)} dos voos de {co['nome']} para {cd['nome']} chegaram no horário e {pc(a.p_canc)} foram cancelados. Compare aeroportos, companhias e horários.",
                   corpo, "/cidades/", migalhas=[("/cidades/", "Cidades"), (f"/cidades/{so}/", co["nome"]), ("", f"para {cd['nome']}")], jsonld=[ld],
                   continuar=itens_cidade(B, cd["aeros"][0])[:2] + itens_cidade(B, co["aeros"][0])[:1])
+
+
+def pg_conexao(B: Base, so: str, sd: str) -> str:
+    """Trajeto entre cidades sem voo direto regular: preço das passagens (ANAC) e as conexões pelos voos diretos."""
+    co, cd = B.cid[so], B.cid[sd]
+    X = B.conex[(so, sd)]
+    nome = f"{co['nome']} para {cd['nome']}"
+    preco, pares_p, res_p = bloco_preco(B, X["keys"], nome, "c")
+    hubs = X["hubs"]
+    p3 = periodo3(B)
+    if X["diretos"]:
+        situacao = (f"Há poucos voos diretos entre {esc(co['nome'])} e {esc(cd['nome'])}: {nf(X['diretos'])} previstos em {p3}. "
+                    "A maior parte dos passageiros viaja com conexão.")
+        resp_direto = (f"Há poucos: {nf(X['diretos'])} voos diretos previstos em {p3}, nos dados da ANAC. "
+                       "A maior parte das passagens vendidas entre as duas cidades é com conexão.")
+    else:
+        situacao = (f"Não há voo direto regular entre {esc(co['nome'])} ({esc(co['uf'])}) e {esc(cd['nome'])} ({esc(cd['uf'])}) "
+                    f"nos dados da ANAC de {p3}: a viagem é feita com conexão.")
+        resp_direto = (f"Não. Nos dados da ANAC de {p3}, nenhuma companhia operou voo direto regular entre as duas cidades. "
+                       "As passagens vendidas são com conexão.")
+    lede = situacao
+    if res_p:
+        lede += (f" Em {mes_nome(B.tar.ref)}, a tarifa média das passagens vendidas foi de <strong>{rs(res_p['media'])}</strong>, "
+                 f"e metade dos passageiros pagou até {rs(res_p['mediana'])}.")
+    # conexões
+    lin = []
+    for x in hubs:
+        cias_txt = ("Mesma companhia nos dois trechos: " + ", ".join(B.cia_nome(c) for c in x["comuns"])) if x["comuns"] else "Companhias diferentes em cada trecho"
+        t1 = f'<a href="/rotas/{B.rota_slug(x["o"], x["h"])}/">{esc(B.cod(x["o"]))} → {esc(B.cod(x["h"]))}</a>: {nf(x["l1"].prev)} voos, {pc(x["l1"].p_pont)} no horário'
+        t2 = f'<a href="/rotas/{B.rota_slug(x["h"], x["d"])}/">{esc(B.cod(x["h"]))} → {esc(B.cod(x["d"]))}</a>: {nf(x["l2"].prev)} voos, {pc(x["l2"].p_pont)} no horário'
+        lin.append(f'<tr><td class="wrap"><b>{esc(B.cidade(x["h"]))}</b> <span class="small">{esc(B.cod(x["h"]))}</span>'
+                   f'<br>{esc(cias_txt)}<br><span class="small">{t1}<br>{t2}</span></td>'
+                   f'<td class="r num">{min_txt(x["dur"]) if x["dur"] else "–"}</td></tr>')
+    conex_html = (f'<section class="card" id="conexoes"><div class="card-head"><h2>Onde fazer a conexão</h2><span class="small">{esc(p3)}</span></div>'
+                  '<div class="tw"><table><thead><tr><th scope="col">Conexão em</th><th scope="col" class="r">Tempo de voo</th></tr></thead><tbody>' + "".join(lin) + "</tbody></table></div>"
+                  '<p class="nota">Aeroportos com voo direto regular da origem até eles e deles até o destino, pelos dados de voos da ANAC. Primeiro os que têm a mesma '
+                  'companhia nos dois trechos, que costuma vender a viagem numa passagem só. O tempo de voo soma a duração prevista dos dois voos e não inclui a espera '
+                  'da conexão. As companhias também podem vender outras combinações.</p></section>')
+    # volta e links
+    btns = []
+    if (sd, so) in B.conex:
+        btns.append(f'<a class="btn sec" href="/trajetos/{sd}-para-{so}/">Ver a volta: {esc(cd["nome"])} → {esc(co["nome"])}</a>')
+    btns.append(f'<a class="btn sec" href="/cidades/{so}/">Voos em {esc(co["nome"])}</a>')
+    btns.append(f'<a class="btn sec" href="/cidades/{sd}/">Voos em {esc(cd["nome"])}</a>')
+    if sd in getattr(B, "quando", set()):
+        btns.append(f'<a class="btn sec" href="/quando-ir/{sd}/">Melhor época para ir a {esc(cd["nome"])}</a>')
+    h0 = hubs[0]
+    pares = [(f"Tem voo direto de {co['nome']} para {cd['nome']}?", resp_direto),
+             (f"Onde é a conexão no voo de {co['nome']} para {cd['nome']}?",
+              f"A conexão com mais voos nos dois trechos é em {B.cidade(h0['h'])} ({B.cod(h0['h'])})"
+              + (f", com {' e '.join(B.cia_nome(c) for c in h0['comuns'])} operando os dois voos" if h0["comuns"] else "")
+              + (f"; outras opções passam por {', '.join(B.cidade(x['h']) + ' (' + B.cod(x['h']) + ')' for x in hubs[1:4])}" if len(hubs) > 1 else "")
+              + ". A escolha depende da companhia e do horário.")]
+    if h0["dur"]:
+        pares.append((f"Quanto tempo dura o voo de {co['nome']} para {cd['nome']}?",
+                      f"Pela conexão em {B.cidade(h0['h'])}, os dois voos somam cerca de {min_txt(h0['dur'])} no ar, pela duração prevista. "
+                      "O tempo total da viagem depende da espera entre os voos."))
+    pares = pares_p + pares
+    faq, ld = faq_html(pares)
+    corpo = f"""<section class="hero"><span class="kicker">Trajeto entre cidades · com conexão</span><h1>Voos de {esc(co["nome"])} para {esc(cd["nome"])}</h1>
+<p class="lead">{lede}</p>
+<div class="btns">{"".join(btns)}</div></section>
+{preco}
+{conex_html}
+{aviso_direitos()}
+{faq}"""
+    t = f"{co['nome']} → {cd['nome']}: voos, conexões e preço da passagem"
+    desc = (("Há poucos voos diretos" if X["diretos"] else "Não há voo direto") + f" entre {co['nome']} ({co['uf']}) e {cd['nome']} ({cd['uf']}). "
+            + (f"Tarifa média de {rs(res_p['media'])} em {mes_curto(B.tar.ref)}. " if res_p else "")
+            + f"Conexão mais comum: {B.cidade(h0['h'])} ({B.cod(h0['h'])}). Preço, curva e conexões com dados da ANAC.")
+    return pagina(B, f"/trajetos/{so}-para-{sd}/", t, desc[:300], corpo, "/cidades/",
+                  migalhas=[("/cidades/", "Cidades"), (f"/cidades/{so}/", co["nome"]), ("", f"para {cd['nome']}")], jsonld=[ld],
+                  continuar=itens_cidade(B, cd["aeros"][0])[:2] + itens_cidade(B, co["aeros"][0])[:1])
+
+
+def conexoes_cidade_html(B: Base, s: str) -> str:
+    """Na página da cidade: destinos sem voo direto, com a tarifa média e link para a página do trajeto."""
+    T = getattr(B, "tar", None)
+    itens = sorted(((sd, x) for (so, sd), x in getattr(B, "conex", {}).items() if so == s), key=lambda t: -t[1]["bilhetes"])[:12]
+    if not itens or not T:
+        return ""
+    lin = []
+    for sd, x in itens:
+        tot = T.soma(x["keys"])
+        media = tot[T.ref][1] / tot[T.ref][0] if T.ref in tot and tot[T.ref][0] else None
+        h0 = x["hubs"][0]
+        lin.append(f'<tr><td class="wrap"><a href="/trajetos/{s}-para-{sd}/">{esc(B.cid[sd]["nome"])}</a> <span class="small">{esc(B.cid[sd]["uf"])}</span></td>'
+                   f'<td class="wrap">{esc(B.cidade(h0["h"]))} <span class="small">{esc(B.cod(h0["h"]))}</span></td><td class="r num"><b>{rs(media) if media else "–"}</b></td></tr>')
+    nome = B.cid[s]["nome"]
+    return (f'<section class="card"><div class="card-head"><h2>Destinos com conexão saindo de {esc(nome)}</h2><span class="small">sem voo direto · tarifa de {mes_curto(T.ref)}</span></div>'
+            '<div class="tw"><table><thead><tr><th scope="col">Destino</th><th scope="col">Conexão mais comum</th><th scope="col" class="r">Tarifa média</th></tr></thead>'
+            f'<tbody>{"".join(lin)}</tbody></table></div><p class="nota">Cidades sem voo direto regular (ou com muito poucos) a partir de {esc(nome)}, com a tarifa média das passagens vendidas no mês (ANAC).</p></section>')
 
 
 def pg_cia_aero(B: Base, c: str, o: str, rota_pag, voo_pag) -> str:
@@ -4941,6 +5104,8 @@ def main() -> int:
         pub(f"/estados/{uf_slug(uf_)}/", pg_estado(B, uf_, rota_pag), "0.7")
     for so_, sd_ in sorted(B.pag_pares):
         pub(f"/trajetos/{so_}-para-{sd_}/", pg_trajeto(B, so_, sd_, rota_pag), "0.6")
+    for so_, sd_ in sorted(B.conex):
+        pub(f"/trajetos/{so_}-para-{sd_}/", pg_conexao(B, so_, sd_), "0.6")
     for c_, a_ in sorted(B.pag_ca):
         pub(f"/companhias/{B.cia_slug(c_)}/{B.aero_slug(a_)}/", pg_cia_aero(B, c_, a_, rota_pag, voo_pag), "0.6")
     if B.inter:
@@ -5001,6 +5166,8 @@ def main() -> int:
         idx.append([f"{UF_NOME[uf_]} {uf_} voos estado", "estado", f"/estados/{uf_slug(uf_)}/"])
     for so_, sd_ in sorted(B.pag_pares):
         idx.append([f"{B.cid[so_]['nome']} → {B.cid[sd_]['nome']} voos entre cidades", "trajeto", f"/trajetos/{so_}-para-{sd_}/"])
+    for so_, sd_ in sorted(B.conex, key=lambda k: -B.conex[k]["bilhetes"]):
+        idx.append([f"{B.cid[so_]['nome']} → {B.cid[sd_]['nome']} voos com conexão", "trajeto", f"/trajetos/{so_}-para-{sd_}/"])
     for c_, a_ in sorted(B.pag_ca):
         idx.append([f"{B.cia_nome(c_)} em {B.cidade(a_)} {B.cod(a_)}", "companhia", f"/companhias/{B.cia_slug(c_)}/{B.aero_slug(a_)}/"])
     if B.tar:
