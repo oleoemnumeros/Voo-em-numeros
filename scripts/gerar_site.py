@@ -5173,11 +5173,11 @@ def main() -> int:
         pub(f"/companhias/{B.cia_slug(c_)}/{B.aero_slug(a_)}/", pg_cia_aero(B, c_, a_, rota_pag, voo_pag), "0.6")
     if B.inter:
         BI = B.inter
-        # rota ou voo internacional com poucos voos medidos ou cancelamento acima de 40% (em geral, registro incompleto na ANAC)
+        # Desde 07/12/2026 só a página geral /internacionais/ fica no Google: rotas e voos internacionais (registro da ANAC
+        # incompleto) seguem no ar para quem navega, com "noindex, follow" e fora do sitemap. A leva de ~1.050 páginas
+        # internacionais de 25/11 coincidiu com a queda do site inteiro no Google (26/11); reavaliar depois da recuperação.
         for r_ in BI.pag_rotas:
-            a_ = BI.soma(BI.rota, r_, BI.u3)
-            if a_.med < 20 or (a_.p_canc or 0) > 0.4:
-                fora_do_google.add(f"/internacionais/rotas/{BI.rota_slug(*r_)}/")
+            fora_do_google.add(f"/internacionais/rotas/{BI.rota_slug(*r_)}/")
         for k_ in BI.pag_voos:  # voo internacional: registro da ANAC incompleto demais para a busca; a página fica para quem navega
             fora_do_google.add(f"/internacionais/voos/{BI.voo_slug(*k_)}/")
         try:  # internacional é um extra: um erro aqui não pode derrubar o resto do site
