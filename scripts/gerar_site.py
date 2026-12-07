@@ -1278,12 +1278,6 @@ def voo_a_voo(B, c: str, n: str, o: str, d: str, cod: str):
     return html, faq
 
 
-def voo_variante(slug: str) -> str:
-    """Variante do teste A/B de título das páginas de voo: fixa por página (mesmo slug, mesma variante)."""
-    import zlib
-    return "B" if zlib.crc32(slug.encode()) % 2 else "A"
-
-
 def pg_voo(B: Base, k, trecho: str, voo_pag) -> str:
     c, n = k
     cod, cia = B.cod_voo(c, n), B.cia_nome(c)
@@ -1360,13 +1354,9 @@ def pg_voo(B: Base, k, trecho: str, voo_pag) -> str:
     # Título: o código COM espaço ("G3 1388"), como as pessoas buscam, e as cidades. Em 25/11/2026 o título virou
     # "Voo G31388 GOL: acompanhe o voo..." e as impressões no Google caíram de ~20 mil para ~1,4 mil por dia.
     # Não mudar sem teste A/B (metade das páginas) medido no Search Console.
-    # Teste A/B de título (começou em 04/12/2026): metade das páginas de voo, sorteada pelo endereço, usa a variante B.
-    # B responde a pergunta que o quadro de status do Google não responde ("esse voo atrasa?"), com os códigos dos aeroportos.
-    # Medir no Search Console (Páginas, 28 dias, CTR e impressões) separando por voo_variante(); manter a que ganhar.
-    if voo_variante(B.voo_slug(c, n)) == "B":
-        titulo_voo = f"Voo {cod} {cia} atrasa? {pc(a.p_pont)} no horário ({B.cod(o)}→{B.cod(d)})"
-    else:
-        titulo_voo = f"Voo {cod} {cia} ({trecho}): horário e atrasos, {pc(a.p_pont)} no horário"
+    # Teste A/B de título (04 a 07/12/2026) encerrado: com a queda do site inteiro no Google desde 26/11 ele não media nada,
+    # e cada troca de título atrasa a recuperação. Todas as páginas voltam ao formato de 24/11 (o de ~20 mil impressões/dia).
+    titulo_voo = f"Voo {cod} {cia} ({trecho}): horário e atrasos, {pc(a.p_pont)} no horário"
     return pagina(B, f"/voos/{B.voo_slug(c, n)}/", titulo_voo,
                   f"O voo {cod} da {cia}: "
                   + f"chegou no horário em {pc(a.p_pont)} das vezes nos últimos 3 meses ({trecho}{f', saída às {hora0}' if hora0 else ''}), "
@@ -4529,6 +4519,74 @@ def escreve(caminho: str, conteudo: str):
     p.write_text(conteudo, encoding="utf-8")
 
 
+# ---------------------------------------------------------------- páginas que saem do site
+# Todo endereço que já teve página fica em data/urls_publicadas.json, com o destino equivalente (voo → rota, rota →
+# aeroporto de origem, trajeto → cidade de origem, voo internacional → rota internacional). Quando a página deixa de
+# existir (voo fora da janela de 3 meses, rota suspensa...), o endereço vira redirecionamento em vez de 404 no Google.
+ARQ_PUBLICADAS = RAIZ / "data" / "urls_publicadas.json"
+
+
+def redirect_html(destino: str) -> str:
+    return (f'<!DOCTYPE html><html lang="pt-BR"><head><meta charset="utf-8"><title>Redirecionando…</title>'
+            f'<link rel="canonical" href="{BASE}{destino}"><meta name="robots" content="noindex">'
+            f'<meta http-equiv="refresh" content="0; url={destino}"></head><body><a href="{destino}">Continuar</a></body></html>')
+
+
+def destino_de(u: str, html: str) -> str:
+    """Página equivalente para onde o endereço u deve levar se um dia deixar de existir ("" = a lista da seção)."""
+    acha = lambda pref: (re.search(r'href="(' + re.escape(pref) + r'[a-z0-9-]+/)"', html) or [None, ""])[1]
+    if u.startswith("/voos/"):
+        return acha("/rotas/")
+    if u.startswith("/rotas/"):
+        return acha("/aeroportos/")
+    if u.startswith("/internacionais/voos/"):
+        return acha("/internacionais/rotas/")
+    m = re.fullmatch(r"/trajetos/([a-z0-9-]+?)-para-[a-z0-9-]+/", u)
+    if m:
+        return f"/cidades/{m[1]}/"
+    return ""
+
+
+def paginas_publicadas(raiz: Path) -> dict:
+    """{endereço: destino} de todas as páginas de verdade (não redirecionamentos) geradas em raiz."""
+    out = {}
+    for f in raiz.rglob("index.html"):
+        h = f.read_text(encoding="utf-8", errors="ignore")
+        if 'http-equiv="refresh"' in h[:2000]:
+            continue
+        u = ("/" + str(f.parent.relative_to(raiz)).strip(".").strip("/") + "/").replace("//", "/")
+        out[u] = destino_de(u, h)
+    return out
+
+
+def redireciona_sumidos() -> None:
+    try:
+        pub = json.loads(ARQ_PUBLICADAS.read_text(encoding="utf-8")) if ARQ_PUBLICADAS.exists() else {}
+    except ValueError:
+        pub = {}
+    existe = lambda u: bool(u) and (SAIDA / u.strip("/") / "index.html").exists()
+    n = 0
+    for u, dest in sorted(pub.items()):
+        if existe(u) or u == "/":
+            continue
+        cadeia, vistos = dest, {u}
+        while cadeia and not existe(cadeia) and cadeia not in vistos:   # destino também sumiu: segue o destino dele
+            vistos.add(cadeia)
+            cadeia = pub.get(cadeia, "")
+        if not existe(cadeia):
+            partes = u.strip("/").split("/")
+            secoes = ["/" + "/".join(partes[:i]) + "/" for i in range(len(partes) - 1, 0, -1)]
+            sem_indice = {"/voos/": "/rotas/", "/trajetos/": "/cidades/", "/internacionais/voos/": "/internacionais/"}
+            cadeia = next((sem_indice.get(x, x) for x in secoes if existe(sem_indice.get(x, x))), "/")
+        escreve(u, redirect_html(cadeia))
+        n += 1
+    atual = paginas_publicadas(SAIDA)
+    novo = {**pub, **{u: d for u, d in atual.items()}}
+    if novo != pub:
+        ARQ_PUBLICADAS.write_text(json.dumps(dict(sorted(novo.items())), ensure_ascii=False, indent=0), encoding="utf-8")
+    print(f"Endereços que saíram do site e agora redirecionam: {n}")
+
+
 LLMS_TXT = '# Voo em Números\n\n> Pontualidade, atrasos e cancelamentos dos voos domésticos regulares no Brasil, por companhia aérea, aeroporto, rota e número de voo, com base nos dados públicos da ANAC.\n\nConsidera atrasado o voo que chega mais de 30 minutos depois do horário previsto, o mesmo corte da ANAC. Cada página mostra percentual no horário, cancelamentos, atraso médio e ranking. Os números descrevem o passado e não garantem o desempenho de um voo específico.\n\n## Principais páginas\n- [Resumo do mês](__BASE__/resumo/): panorama dos voos domésticos\n- [Companhias aéreas](__BASE__/companhias/): pontualidade e cancelamentos por empresa\n- [Aeroportos](__BASE__/aeroportos/): atrasos e cancelamentos por aeroporto\n- [Cidades e estados](__BASE__/cidades/): voos que saem e chegam em cada cidade, com destinos e companhias\n- [Rankings](__BASE__/rankings/): aeroportos, rotas e voos que mais atrasam, cancelam e cumprem o horário\n- [Rotas](__BASE__/rotas/): desempenho de cada ligação entre aeroportos\n- [Voos internacionais](__BASE__/internacionais/): pontualidade dos voos entre o Brasil e o exterior, por companhia, rota e número de voo\n- [Preços](__BASE__/precos/): tarifa média das passagens, evolução em 13 meses, curva de preços e rotas mais caras e mais baratas (tarifas da ANAC)\n- [Demanda](__BASE__/demanda/): passageiros, assentos e ocupação\n- [Quando ir](__BASE__/quando-ir/): melhor época para cada destino, com clima (Inmet), preço da passagem e movimento mês a mês\n- [Mapa](__BASE__/mapa/): visão geográfica da malha\n- [Fim de ano](__BASE__/fim-de-ano/): o que esperar dos voos nas festas\n- [Direitos do passageiro](__BASE__/direitos/): o que fazer em caso de atraso ou cancelamento\n- Guias por situação: [voo cancelado](__BASE__/direitos/voo-cancelado/), [indenização por voo atrasado](__BASE__/direitos/indenizacao-voo-atrasado/), [overbooking](__BASE__/direitos/overbooking/), [bagagem extraviada](__BASE__/direitos/bagagem-extraviada/) e [voo internacional](__BASE__/direitos/voo-internacional/)\n- [Como funciona](__BASE__/sobre/): fonte, método e limitações\n\n## Fonte e atualização\n- Voos: base Voo Regular Ativo (VRA), da ANAC, atualizada todo mês.\n- Passageiros e ocupação: base Dados Estatísticos do Transporte Aéreo, da ANAC, com cerca de dois meses de atraso.\n- Entram voos regulares de passageiros: domésticos e, numa seção à parte, internacionais (Brasil ↔ exterior). Ficam de fora voos só de carga e táxi aéreo.\n- A base não informa o motivo do atraso nem se o cancelamento foi avisado com antecedência.\n\n## Como citar\n- Cite o nome do portal e o link da página usada. Os dados são públicos e os links levam à fonte oficial.\n- Cada página mostra o período dos dados. Informe o período ao usar um número.\n- O portal é independente e não tem ligação com governo, empresas ou instituições financeiras.\n\n## Família em Números\nPortais independentes de dados públicos do Brasil: Óleo em Números (https://oleoemnumeros.com.br), Comex em Números (https://comexemnumeros.com.br), Voo em Números (https://vooemnumeros.com.br), Economia em Números (https://economiaemnumeros.com.br), Imóveis em Números (https://imoveisemnumeros.com.br) e Investimento em Números (https://investimentoemnumeros.com.br).\n\n## Contato\n- Erros, sugestões e pedidos de dados: __BASE__/contato/\n'
 
 
@@ -5216,6 +5274,7 @@ def main() -> int:
         '<path d="M7 17.5 23 9.5l-3.2 9.3-4.3-2.6-2.9 3.8-.4-4.7z" fill="#fff"/><rect x="7" y="22" width="16" height="1.8" rx=".9" fill="#fff" opacity=".7"/></svg>',
         encoding="utf-8")
     gerar_imagens(B)
+    redireciona_sumidos()
     hoje = B.gerado.strftime("%Y-%m-%d")
     sm = ['<?xml version="1.0" encoding="UTF-8"?>', '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">']
     sm += [f"<url><loc>{BASE}{u}</loc><lastmod>{hoje}</lastmod><priority>{p}</priority></url>" for u, p in urls]
