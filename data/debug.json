@@ -1,28 +1,5 @@
 {
- "execucao": "2026-12-30T17:58:25+00:00",
- "meses": {
-  "2026-11": {
-   "linhas": 85171,
-   "domesticos": 66379,
-   "confere": 64641,
-   "sem_previsto": 1338,
-   "carga": 281,
-   "outro_mes": 2,
-   "diverge": 1
-  }
- },
- "internacional": {
-  "2026-11": {
-   "linhas": 85171,
-   "internacionais": 12827,
-   "confere": 12415,
-   "sem_previsto": 505,
-   "diverge": 18,
-   "atraso_absurdo": 24,
-   "carga": 88,
-   "sem_ponta_no_brasil": 663,
-   "outro_mes": 7
-  }
- },
- "novos": 1
+ "execucao": "2026-12-31T18:05:58+00:00",
+ "meses": {},
+ "novos": 0
 }
